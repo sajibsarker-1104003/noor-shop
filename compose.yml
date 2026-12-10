@@ -1,0 +1,28 @@
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: noorshop
+      POSTGRES_USER: noorshop
+      POSTGRES_PASSWORD: noorshop_local
+    ports: ["127.0.0.1:5432:5432"]
+    volumes: [dbdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U noorshop"]
+      interval: 5s
+      retries: 10
+  api:
+    build: ./apps/api
+    environment:
+      DATABASE_URL: postgres://noorshop:noorshop_local@db:5432/noorshop
+      JWT_SECRET: ${JWT_SECRET:?Create .env from .env.example}
+      WEB_ORIGIN: http://localhost:3000
+    ports: ["127.0.0.1:4000:4000"]
+    depends_on:
+      db: { condition: service_healthy }
+  web:
+    build: ./apps/web
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on: [api]
+volumes:
+  dbdata:
