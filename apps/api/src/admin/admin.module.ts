@@ -1,8 +1,8 @@
-import { Body, ConflictException, Controller, Get, Module, NotFoundException, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
+import { Body, ConflictException, Controller, Delete, Get, Module, NotFoundException, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
-import { IsIn, IsString, MaxLength, MinLength } from 'class-validator';
+import { IsIn, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 import { DataSource } from 'typeorm';
-import { Category, Order, PaymentStatus, Product, Role, User, Vendor, VendorStatus } from '../database/entities';
+import { Category, Order, PaymentStatus, Product, Refund, RefundStatus, Role, User, Vendor, VendorStatus } from '../database/entities';
 import { CurrentUser, Roles } from '../common/auth';
 import { AuditService } from '../audit/audit.service';
 import { NotificationsService } from '../notifications/notifications.module';
@@ -12,6 +12,7 @@ class VendorStatusDto {
 }
 class CategoryDto {
   @IsString() @MinLength(2) @MaxLength(60) name: string;
+  @IsOptional() @IsString() @MaxLength(10) icon?: string;
 }
 
 @ApiTags('admin')
@@ -22,12 +23,16 @@ class AdminController {
   @Roles(Role.ADMIN) @Get('stats')
   async stats() {
     const paid = await this.db.getRepository(Order).sum('total', { paymentStatus: PaymentStatus.PAID });
+    const pendingSales = await this.db.getRepository(Order).sum('total', { paymentStatus: PaymentStatus.PENDING });
     return {
       users: await this.db.getRepository(User).count(),
       vendors: await this.db.getRepository(Vendor).count(),
+      pendingVendors: await this.db.getRepository(Vendor).countBy({ status: VendorStatus.PENDING }),
       products: await this.db.getRepository(Product).count(),
       orders: await this.db.getRepository(Order).count(),
+      pendingRefunds: await this.db.getRepository(Refund).countBy({ status: RefundStatus.REQUESTED }),
       paidSales: paid ?? 0,
+      pendingSales: pendingSales ?? 0,
     };
   }
 
@@ -51,13 +56,20 @@ class AdminController {
   @Roles(Role.ADMIN) @Post('categories')
   async category(@CurrentUser() admin: User, @Body() dto: CategoryDto) {
     try {
-      const saved = await this.db.getRepository(Category).save({ name: dto.name.trim() });
+      const saved = await this.db.getRepository(Category).save({ name: dto.name.trim(), icon: dto.icon?.trim() || '🛍️' });
       await this.audit.log(this.db.manager, admin.id, 'CATEGORY_CREATED', saved.id);
       return saved;
     } catch (e: any) {
       if (e?.code === '23505') throw new ConflictException('Category already exists');
       throw e;
     }
+  }
+
+  @Roles(Role.ADMIN) @Delete('categories/:id')
+  async deleteCategory(@CurrentUser() admin: User, @Param('id', ParseUUIDPipe) id: string) {
+    await this.db.getRepository(Category).delete(id);
+    await this.audit.log(this.db.manager, admin.id, 'CATEGORY_DELETED', id);
+    return { ok: true };
   }
 
   @Roles(Role.ADMIN) @Get('audit') logs() { return this.audit.latest(); }

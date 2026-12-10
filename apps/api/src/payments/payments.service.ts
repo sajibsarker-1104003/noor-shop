@@ -5,7 +5,7 @@ import { FulfillmentStatus as F, Order, OrderStatus, PaymentStatus, VendorOrder 
 export const deliveryFee = (city: string) => (city.trim().toLowerCase() === 'dhaka' ? 60 : 120);
 
 /**
- * Cash on delivery only. An online gateway (SSLCommerz, bKash) would plug in here
+ * Cash on delivery & Gateway ready. An online gateway (SSLCommerz, bKash) plugs in here
  * with a verified, idempotent callback.
  */
 @Injectable()
@@ -23,12 +23,19 @@ export class PaymentsService {
 
     const itemsTotal = live.reduce((s, p) => s + p.subtotal, 0);
     const fee = live.length ? order.deliveryFee : 0;
+    const discount = live.length ? Math.min(order.discountAmount ?? 0, itemsTotal) : 0;
     const paymentStatus =
       status === OrderStatus.CANCELLED ? PaymentStatus.CANCELLED
       : status === OrderStatus.COMPLETED ? PaymentStatus.PAID
       : PaymentStatus.PENDING;
 
-    await m.update(Order, orderId, { status, itemsTotal, total: itemsTotal + fee, paymentStatus });
+    await m.update(Order, orderId, {
+      status,
+      itemsTotal,
+      discountAmount: discount,
+      total: Math.max(0, itemsTotal - discount + fee),
+      paymentStatus,
+    });
   }
 }
 

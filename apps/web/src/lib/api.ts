@@ -31,19 +31,29 @@ export async function api<T = any>(path: string, method = 'GET', body?: unknown)
 /** Load data on mount; pass null to wait. */
 export function useData<T = any>(path: string | null) {
   const [data, setData] = useState<T | null>(null);
+  const [loading, setLoading] = useState<boolean>(!!path);
   const [error, setError] = useState('');
+
   const reload = useCallback(async () => {
-    if (!path) return;
+    if (!path) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
     try {
       setData(await api<T>(path));
       setError('');
     } catch (e: any) {
       setError(e.message);
+    } finally {
+      setLoading(false);
     }
   }, [path]);
+
   useEffect(() => { void reload(); }, [reload]);
-  return { data, error, reload };
+  return { data, loading, error, reload };
 }
 
-export const taka = (n: number) => `৳${n.toLocaleString('en-US')}`;
+export const taka = (n: number) => `৳${Number(n || 0).toLocaleString('en-US')}`;
 export const day = (s: string) => new Date(s).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+export const dateTime = (s: string) => new Date(s).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });

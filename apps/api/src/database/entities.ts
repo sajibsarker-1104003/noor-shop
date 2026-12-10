@@ -9,11 +9,17 @@ export enum OrderStatus { PENDING = 'PENDING', PROCESSING = 'PROCESSING', COMPLE
 export enum FulfillmentStatus { CONFIRMED = 'CONFIRMED', PACKED = 'PACKED', SHIPPED = 'SHIPPED', DELIVERED = 'DELIVERED', CANCELLED = 'CANCELLED' }
 export enum PaymentStatus { PENDING = 'PENDING', PAID = 'PAID', CANCELLED = 'CANCELLED' }
 export enum RefundStatus { REQUESTED = 'REQUESTED', APPROVED = 'APPROVED', REJECTED = 'REJECTED' }
+export enum DiscountType { PERCENTAGE = 'PERCENTAGE', FIXED = 'FIXED' }
 
 @Entity('vendors')
 export class Vendor {
   @PrimaryGeneratedColumn('uuid') id: string;
   @Column({ unique: true }) shopName: string;
+  @Column({ type: 'text', default: '' }) description: string;
+  @Column({ default: '' }) logoUrl: string;
+  @Column({ default: '' }) bannerUrl: string;
+  @Column({ default: '' }) phone: string;
+  @Column({ default: '' }) city: string;
   @Column({ type: 'enum', enum: VendorStatus, default: VendorStatus.PENDING }) status: VendorStatus;
   @CreateDateColumn() createdAt: Date;
 }
@@ -24,6 +30,9 @@ export class User {
   @Column() name: string;
   @Column({ unique: true }) email: string;
   @Column({ select: false }) passwordHash: string;
+  @Column({ default: '' }) phone: string;
+  @Column({ default: '' }) defaultAddress: string;
+  @Column({ default: '' }) defaultCity: string;
   @Column({ type: 'enum', enum: Role, default: Role.CUSTOMER }) role: Role;
   @Column({ type: 'uuid', nullable: true }) vendorId: string | null;
   @ManyToOne(() => Vendor, { nullable: true }) @JoinColumn({ name: 'vendorId' }) vendor: Vendor | null;
@@ -34,6 +43,7 @@ export class User {
 export class Category {
   @PrimaryGeneratedColumn('uuid') id: string;
   @Column({ unique: true }) name: string;
+  @Column({ default: '🛍️' }) icon: string;
 }
 
 @Entity('products')
@@ -46,8 +56,13 @@ export class Product {
   @Column() name: string;
   @Column({ type: 'text', default: '' }) description: string;
   @Column({ default: '' }) imageUrl: string;
+  @Column({ type: 'simple-array', default: '' }) tags: string[];
   @Column({ default: true }) active: boolean;
+  @Column({ default: false }) featured: boolean;
+  @Column({ type: 'numeric', precision: 3, scale: 2, default: 0 }) ratingAvg: number;
+  @Column('int', { default: 0 }) reviewCount: number;
   @OneToMany(() => Variant, (v) => v.product, { cascade: ['insert'] }) variants: Variant[];
+  @OneToMany(() => Review, (r) => r.product) reviews: Review[];
   @CreateDateColumn() createdAt: Date;
 }
 
@@ -63,6 +78,7 @@ export class Variant {
   @Column() name: string;
   /** Whole taka. */
   @Column('int') price: number;
+  @Column('int', { nullable: true }) compareAtPrice: number | null;
   @Column('int', { default: 0 }) stock: number;
   @Column('int', { default: 0 }) reserved: number;
   @Column({ default: true }) active: boolean;
@@ -89,6 +105,46 @@ export class CartItem {
   @Column('int') quantity: number;
 }
 
+@Entity('wishlist_items')
+@Unique(['userId', 'productId'])
+export class WishlistItem {
+  @PrimaryGeneratedColumn('uuid') id: string;
+  @Index() @Column('uuid') userId: string;
+  @Column('uuid') productId: string;
+  @ManyToOne(() => Product, { onDelete: 'CASCADE' }) @JoinColumn({ name: 'productId' }) product: Product;
+  @CreateDateColumn() createdAt: Date;
+}
+
+@Entity('reviews')
+@Unique(['userId', 'productId'])
+@Check('"rating" >= 1 AND "rating" <= 5')
+export class Review {
+  @PrimaryGeneratedColumn('uuid') id: string;
+  @Index() @Column('uuid') productId: string;
+  @ManyToOne(() => Product, (p) => p.reviews, { onDelete: 'CASCADE' }) @JoinColumn({ name: 'productId' }) product: Product;
+  @Column('uuid') userId: string;
+  @ManyToOne(() => User, { onDelete: 'CASCADE' }) @JoinColumn({ name: 'userId' }) user: User;
+  @Column('int') rating: number;
+  @Column({ type: 'text', default: '' }) comment: string;
+  @CreateDateColumn() createdAt: Date;
+}
+
+@Entity('coupons')
+@Check('"value" > 0')
+export class Coupon {
+  @PrimaryGeneratedColumn('uuid') id: string;
+  @Column({ unique: true }) code: string;
+  @Column({ type: 'enum', enum: DiscountType, default: DiscountType.PERCENTAGE }) discountType: DiscountType;
+  @Column('int') value: number;
+  @Column('int', { default: 0 }) minOrderAmount: number;
+  @Column('int', { nullable: true }) maxDiscount: number | null;
+  @Column('int', { default: 1000 }) usageLimit: number;
+  @Column('int', { default: 0 }) usedCount: number;
+  @Column({ default: true }) active: boolean;
+  @Column({ type: 'timestamptz', nullable: true }) expiresAt: Date | null;
+  @CreateDateColumn() createdAt: Date;
+}
+
 @Entity('orders')
 export class Order {
   @PrimaryGeneratedColumn('uuid') id: string;
@@ -98,7 +154,10 @@ export class Order {
   @Column() phone: string;
   @Column() address: string;
   @Column() city: string;
+  @Column({ type: 'text', default: '' }) orderNote: string;
   @Column('int') itemsTotal: number;
+  @Column('int', { default: 0 }) discountAmount: number;
+  @Column({ type: 'varchar', nullable: true }) couponCode: string | null;
   @Column('int') deliveryFee: number;
   @Column('int') total: number;
   @Column({ type: 'enum', enum: PaymentStatus, default: PaymentStatus.PENDING }) paymentStatus: PaymentStatus;
@@ -180,6 +239,6 @@ export class AuditLog {
 }
 
 export const ENTITIES = [
-  Vendor, User, Category, Product, Variant, StockMovement, CartItem, Order, VendorOrder,
-  OrderItem, ShipmentEvent, Refund, Notification, AuditLog,
+  Vendor, User, Category, Product, Variant, StockMovement, CartItem, WishlistItem,
+  Review, Coupon, Order, VendorOrder, OrderItem, ShipmentEvent, Refund, Notification, AuditLog,
 ];

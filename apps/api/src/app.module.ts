@@ -11,6 +11,7 @@ import { AuditModule } from './audit/audit.service';
 import { AuthModule } from './auth/auth.module';
 import { CartModule } from './cart/cart.module';
 import { CatalogModule } from './catalog/catalog.module';
+import { EngagementModule } from './engagement/engagement.module';
 import { FulfillmentModule } from './fulfillment/fulfillment.module';
 import { InventoryModule } from './inventory/inventory.module';
 import { NotificationsModule } from './notifications/notifications.module';
@@ -41,7 +42,7 @@ class HealthController {
     }),
     ThrottlerModule.forRoot([{ ttl: 60_000, limit: 300 }]),
     AuditModule, NotificationsModule, AuthModule, CatalogModule, InventoryModule, CartModule,
-    OrdersModule, PaymentsModule, FulfillmentModule, RefundsModule, AdminModule,
+    EngagementModule, OrdersModule, PaymentsModule, FulfillmentModule, RefundsModule, AdminModule,
   ],
   controllers: [HealthController],
   providers: [

@@ -1,4 +1,4 @@
-import { Body, ConflictException, Controller, Get, Injectable, Module, Post, UnauthorizedException } from '@nestjs/common';
+import { Body, ConflictException, Controller, Get, Injectable, Module, Patch, Post, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Throttle } from '@nestjs/throttler';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
@@ -23,6 +23,18 @@ class RegisterDto {
   @IsString() @MinLength(8) @MaxLength(72) password: string;
   /** Send a shop name to register as a vendor. */
   @IsOptional() @Transform(trim) @IsString() @MinLength(2) @MaxLength(80) shopName?: string;
+}
+
+class UpdateProfileDto {
+  @IsOptional() @Transform(trim) @IsString() @MinLength(2) @MaxLength(80) name?: string;
+  @IsOptional() @Transform(trim) @IsString() @MaxLength(20) phone?: string;
+  @IsOptional() @Transform(trim) @IsString() @MaxLength(300) defaultAddress?: string;
+  @IsOptional() @Transform(trim) @IsString() @MaxLength(60) defaultCity?: string;
+}
+
+class ChangePasswordDto {
+  @IsString() @MaxLength(72) currentPassword: string;
+  @IsString() @MinLength(8) @MaxLength(72) newPassword: string;
 }
 
 @Injectable()
@@ -56,6 +68,25 @@ class AuthService {
     return this.session(user.id);
   }
 
+  async updateProfile(userId: string, dto: UpdateProfileDto) {
+    if (Object.keys(dto).length) {
+      await this.db.getRepository(User).update(userId, { ...dto });
+    }
+    return this.db.getRepository(User).findOneOrFail({ where: { id: userId }, relations: { vendor: true } });
+  }
+
+  async changePassword(userId: string, dto: ChangePasswordDto) {
+    const user = await this.db.getRepository(User).findOneOrFail({
+      where: { id: userId }, select: { id: true, passwordHash: true },
+    });
+    if (!(await bcrypt.compare(dto.currentPassword, user.passwordHash))) {
+      throw new UnauthorizedException('Current password is incorrect');
+    }
+    const passwordHash = await bcrypt.hash(dto.newPassword, 12);
+    await this.db.getRepository(User).update(userId, { passwordHash });
+    return { ok: true };
+  }
+
   private async session(id: string) {
     const user = await this.db.getRepository(User).findOneOrFail({ where: { id }, relations: { vendor: true } });
     return { accessToken: await this.jwt.signAsync({ sub: id }), user };
@@ -75,6 +106,16 @@ class AuthController {
 
   @ApiBearerAuth() @Get('me')
   me(@CurrentUser() user: User) { return user; }
+
+  @ApiBearerAuth() @Patch('profile')
+  updateProfile(@CurrentUser() user: User, @Body() dto: UpdateProfileDto) {
+    return this.auth.updateProfile(user.id, dto);
+  }
+
+  @ApiBearerAuth() @Post('change-password')
+  changePassword(@CurrentUser() user: User, @Body() dto: ChangePasswordDto) {
+    return this.auth.changePassword(user.id, dto);
+  }
 }
 
 @Module({ controllers: [AuthController], providers: [AuthService] })

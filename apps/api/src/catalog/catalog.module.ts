@@ -5,17 +5,18 @@ import {
 import { ApiTags } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
-  ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsInt, IsOptional, IsString, IsUrl, IsUUID,
+  ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUrl, IsUUID,
   Max, MaxLength, Min, MinLength, ValidateIf, ValidateNested,
 } from 'class-validator';
 import { DataSource } from 'typeorm';
-import { Category, Product, Role, User, Variant, VendorStatus } from '../database/entities';
+import { Category, Product, Role, User, Variant, Vendor, VendorStatus } from '../database/entities';
 import { CurrentUser, Public, Roles } from '../common/auth';
 
 class VariantDto {
   @IsString() @MinLength(1) @MaxLength(60) sku: string;
   @IsString() @MinLength(1) @MaxLength(80) name: string;
   @IsInt() @Min(1) @Max(10_000_000) price: number;
+  @IsOptional() @IsInt() @Min(1) @Max(10_000_000) compareAtPrice?: number;
   @IsInt() @Min(0) @Max(1_000_000) stock: number;
 }
 
@@ -24,6 +25,8 @@ class ProductDto {
   @IsOptional() @IsString() @MaxLength(5000) description?: string;
   @ValidateIf((o) => !!o.imageUrl) @IsUrl({ protocols: ['http', 'https'], require_protocol: true }) imageUrl?: string;
   @IsOptional() @IsUUID() categoryId?: string;
+  @IsOptional() @IsArray() @IsString({ each: true }) tags?: string[];
+  @IsOptional() @IsBoolean() featured?: boolean;
   @IsArray() @ArrayMinSize(1) @ArrayMaxSize(50) @ValidateNested({ each: true }) @Type(() => VariantDto) variants: VariantDto[];
 }
 
@@ -32,16 +35,32 @@ class UpdateProductDto {
   @IsOptional() @IsString() @MaxLength(5000) description?: string;
   @ValidateIf((o) => !!o.imageUrl) @IsUrl({ protocols: ['http', 'https'], require_protocol: true }) imageUrl?: string;
   @IsOptional() @IsUUID() categoryId?: string;
+  @IsOptional() @IsArray() @IsString({ each: true }) tags?: string[];
+  @IsOptional() @IsBoolean() featured?: boolean;
 }
 
 class PriceDto {
   @IsInt() @Min(1) @Max(10_000_000) price: number;
+  @IsOptional() @IsInt() @Min(1) @Max(10_000_000) compareAtPrice?: number | null;
+}
+
+class UpdateVendorDto {
+  @IsOptional() @IsString() @MinLength(2) @MaxLength(80) shopName?: string;
+  @IsOptional() @IsString() @MaxLength(1000) description?: string;
+  @ValidateIf((o) => !!o.logoUrl) @IsUrl({ protocols: ['http', 'https'], require_protocol: true }) logoUrl?: string;
+  @ValidateIf((o) => !!o.bannerUrl) @IsUrl({ protocols: ['http', 'https'], require_protocol: true }) bannerUrl?: string;
+  @IsOptional() @IsString() @MaxLength(20) phone?: string;
+  @IsOptional() @IsString() @MaxLength(60) city?: string;
 }
 
 class ListDto {
   @IsOptional() @IsString() @MaxLength(100) search?: string;
   @IsOptional() @IsUUID() categoryId?: string;
-  @IsOptional() @IsIn(['new', 'name']) sort?: 'new' | 'name';
+  @IsOptional() @IsUUID() vendorId?: string;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(0) minPrice?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(0) maxPrice?: number;
+  @IsOptional() @IsString() featured?: string;
+  @IsOptional() @IsIn(['new', 'name', 'price_asc', 'price_desc', 'rating']) sort?: 'new' | 'name' | 'price_asc' | 'price_desc' | 'rating';
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) page?: number;
 }
 
@@ -62,24 +81,63 @@ class CatalogService {
     const page = q.page ?? 1;
     const query = this.publicQuery();
     if (q.search) {
-      const term = `%${q.search.replace(/[\\%_]/g, '\\$&')}%`;
-      query.andWhere('(p.name ILIKE :term OR p.description ILIKE :term)', { term });
+      const term = `%${q.search.replace(/[\%_]/g, '\$&')}%`;
+      query.andWhere('(p.name ILIKE :term OR p.description ILIKE :term OR p.tags ILIKE :term)', { term });
     }
     if (q.categoryId) query.andWhere('p.categoryId = :c', { c: q.categoryId });
+    if (q.vendorId) query.andWhere('p.vendorId = :vid', { vid: q.vendorId });
+    if (q.featured === 'true') query.andWhere('p.featured = true');
+    if (q.minPrice !== undefined) {
+      query.andWhere('EXISTS (SELECT 1 FROM variants vx WHERE vx."productId" = p.id AND vx.active = true AND vx.price >= :minP)', { minP: q.minPrice });
+    }
+    if (q.maxPrice !== undefined) {
+      query.andWhere('EXISTS (SELECT 1 FROM variants vx WHERE vx."productId" = p.id AND vx.active = true AND vx.price <= :maxP)', { maxP: q.maxPrice });
+    }
+
     if (q.sort === 'name') query.orderBy('p.name', 'ASC');
-    else query.orderBy('p.createdAt', 'DESC');
+    else if (q.sort === 'rating') query.orderBy('p.ratingAvg', 'DESC').addOrderBy('p.reviewCount', 'DESC');
+    else if (q.sort === 'price_asc') {
+      query.addSelect('(SELECT MIN(vx.price) FROM variants vx WHERE vx."productId" = p.id AND vx.active = true)', 'min_price');
+      query.orderBy('min_price', 'ASC');
+    } else if (q.sort === 'price_desc') {
+      query.addSelect('(SELECT MIN(vx.price) FROM variants vx WHERE vx."productId" = p.id AND vx.active = true)', 'min_price');
+      query.orderBy('min_price', 'DESC');
+    } else {
+      query.orderBy('p.featured', 'DESC').addOrderBy('p.createdAt', 'DESC');
+    }
+
     const [data, total] = await query.skip((page - 1) * limit).take(limit).getManyAndCount();
     return { data, page, totalPages: Math.ceil(total / limit), total };
   }
 
   async one(id: string) {
-    const product = await this.publicQuery().andWhere('p.id = :id', { id }).getOne();
+    const product = await this.publicQuery()
+      .leftJoinAndSelect('p.reviews', 'reviews')
+      .leftJoinAndSelect('reviews.user', 'reviewUser')
+      .andWhere('p.id = :id', { id })
+      .getOne();
     if (!product) throw new NotFoundException('Product not found');
     return product;
   }
 
   categories() {
     return this.db.getRepository(Category).find({ order: { name: 'ASC' } });
+  }
+
+  async publicVendors() {
+    return this.db.getRepository(Vendor).find({
+      where: { status: VendorStatus.APPROVED },
+      order: { createdAt: 'ASC' },
+    });
+  }
+
+  async publicVendor(id: string) {
+    const vendor = await this.db.getRepository(Vendor).findOne({
+      where: { id, status: VendorStatus.APPROVED },
+    });
+    if (!vendor) throw new NotFoundException('Shop not found');
+    const products = await this.publicQuery().andWhere('p.vendorId = :id', { id }).orderBy('p.createdAt', 'DESC').getMany();
+    return { vendor, products };
   }
 
   mine(vendorId: string) {
@@ -89,10 +147,23 @@ class CatalogService {
     });
   }
 
+  async updateVendorProfile(vendorId: string, dto: UpdateVendorDto) {
+    try {
+      if (Object.keys(dto).length) {
+        await this.db.getRepository(Vendor).update(vendorId, { ...dto });
+      }
+      return this.db.getRepository(Vendor).findOneByOrFail({ id: vendorId });
+    } catch (e: any) {
+      if (e?.code === '23505') throw new ConflictException('Shop name already taken');
+      throw e;
+    }
+  }
+
   async create(vendorId: string, dto: ProductDto) {
     try {
       return await this.db.getRepository(Product).save({
         ...dto, vendorId,
+        tags: dto.tags ?? [],
         variants: dto.variants.map((v) => ({ ...v, sku: v.sku.trim().toUpperCase() })),
       });
     } catch (e: any) {
@@ -120,13 +191,15 @@ class CatalogService {
     return { ok: true };
   }
 
-  async setPrice(vendorId: string, variantId: string, price: number) {
+  async setPrice(vendorId: string, variantId: string, dto: PriceDto) {
     const variant = await this.db.getRepository(Variant).findOne({
       where: { id: variantId, product: { vendorId } },
     });
     if (!variant) throw new NotFoundException('Variant not found');
-    // Update only the price so a concurrent checkout's stock change is not overwritten.
-    await this.db.getRepository(Variant).update(variantId, { price });
+    await this.db.getRepository(Variant).update(variantId, {
+      price: dto.price,
+      ...(dto.compareAtPrice !== undefined ? { compareAtPrice: dto.compareAtPrice } : {}),
+    });
     return { ok: true };
   }
 }
@@ -139,6 +212,11 @@ class CatalogController {
   @Public() @Get('products') list(@Query() q: ListDto) { return this.service.list(q); }
   @Public() @Get('products/:id') one(@Param('id', ParseUUIDPipe) id: string) { return this.service.one(id); }
   @Public() @Get('categories') categories() { return this.service.categories(); }
+  @Public() @Get('shops') shops() { return this.service.publicVendors(); }
+  @Public() @Get('shops/:id') shop(@Param('id', ParseUUIDPipe) id: string) { return this.service.publicVendor(id); }
+
+  @Roles(Role.VENDOR) @Patch('vendor/profile')
+  updateProfile(@CurrentUser() u: User, @Body() dto: UpdateVendorDto) { return this.service.updateVendorProfile(u.vendorId!, dto); }
 
   @Roles(Role.VENDOR) @Get('vendor/products')
   mine(@CurrentUser() u: User) { return this.service.mine(u.vendorId!); }
@@ -159,7 +237,7 @@ class CatalogController {
 
   @Roles(Role.VENDOR) @Patch('vendor/variants/:id/price')
   price(@CurrentUser() u: User, @Param('id', ParseUUIDPipe) id: string, @Body() dto: PriceDto) {
-    return this.service.setPrice(u.vendorId!, id, dto.price);
+    return this.service.setPrice(u.vendorId!, id, dto);
   }
 }
 
